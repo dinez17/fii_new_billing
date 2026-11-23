@@ -1,3 +1,4 @@
+import { CUSTOMER_REMINDER_GROUP, customerReminders, parseCustomerReminders, saveCustomerReminders } from "@fii/database/dist/customer-reminders.js";
 import bcrypt from "bcryptjs";
 import { Prisma, allocateNumber, forTenant, prisma, rankParties, type PartyListQuery } from "@fii/database";
 import { badRequest, normalizeWhatsappPhone, conflict, isValidGstin, notFound } from "@fii/common";
@@ -25,6 +26,8 @@ export async function listCustomers(
       where: { tenantId, id: { in: ranked.items.map((item) => item.id) } },
       include: { _count: { select: { subscribers: { where: { status: { not: "TERMINATED" } } } } }, portalUser: { select: { id: true, status: true } } },
   });
+  const reminderRows = await prisma.setting.findMany({ where: { tenantId, group: CUSTOMER_REMINDER_GROUP, key: { in: items.map(item => item.id) } } });
+  const remindersById = new Map(reminderRows.map(row => [row.key, parseCustomerReminders(row.value)]));
   const byId = new Map(items.map((item) => [item.id, item]));
   // Held source invoices have no ledger postings. Flag their customers rather than
   // presenting a partially migrated ledger as a fully reconciled closing balance.
@@ -48,7 +51,7 @@ export async function listCustomers(
   }
   return { items: ranked.items.flatMap((rank) => {
     const item = byId.get(rank.id);
-      return item ? [{ ...item, portalEnabled: item.portalEnabled && item.portalUser?.status === "ACTIVE", invoiceCount: rank.invoiceCount, subscriptionCount: rank.subscriptionCount,
+      return item ? [{ ...item, ...(remindersById.get(item.id) ?? parseCustomerReminders()), portalEnabled: item.portalEnabled && item.portalUser?.status === "ACTIVE", invoiceCount: rank.invoiceCount, subscriptionCount: rank.subscriptionCount,
       currentOutstanding: rank.outstanding.toFixed(2),
       ledgerOutstanding: rank.ledgerOutstanding.toFixed(2),
       heldInvoiceCount: balancesAccepted ? 0 : heldByParty.get(item.id) ?? 0,
@@ -65,10 +68,11 @@ export async function getCustomer(tenantId: string, id: string) {
     },
   });
   if (!customer) throw notFound("Customer");
-  return { ...customer, portalEnabled: customer.portalEnabled && customer.portalUser?.status === "ACTIVE" };
+  return { ...customer, ...await customerReminders(tenantId, id), portalEnabled: customer.portalEnabled && customer.portalUser?.status === "ACTIVE" };
 }
 
 export async function createCustomer(tenantId: string, input: CustomerInput) {
+  const { paymentReminderEmailEnabled, paymentReminderWhatsappEnabled, ...customerInput } = input;
   validateGst(input);
   if(input.whatsappInvoiceEnabled&&!normalizeWhatsappPhone(input.whatsappPhone||input.phone))throw badRequest("Set a valid WhatsApp number or customer phone before enabling invoice delivery");
   try {
@@ -79,9 +83,11 @@ export async function createCustomer(tenantId: string, input: CustomerInput) {
       const customerCount = await tx.customer.count({ where: { tenantId } });
       if (customerCount >= tenant.maxCustomers) throw conflict(`Customer license limit reached (${tenant.maxCustomers})`);
       const code = await allocateNumber(tx, tenantId, "CUSTOMER");
-      return tx.customer.create({
-        data: { ...input, portalEnabled: false, openingBalance: new Prisma.Decimal(input.openingBalance), tenantId, code },
+      const customer = await tx.customer.create({
+        data: { ...customerInput, portalEnabled: false, openingBalance: new Prisma.Decimal(input.openingBalance), tenantId, code },
       });
+      const reminders = await saveCustomerReminders(tx, tenantId, customer.id, { paymentReminderEmailEnabled, paymentReminderWhatsappEnabled });
+      return { ...customer, ...reminders };
     });
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
@@ -92,6 +98,7 @@ export async function createCustomer(tenantId: string, input: CustomerInput) {
 }
 
 export async function updateCustomer(tenantId: string, id: string, input: Partial<CustomerInput>) {
+  const { paymentReminderEmailEnabled, paymentReminderWhatsappEnabled, ...customerInput } = input;
   const db = forTenant(prisma, tenantId);
   const existing = await db.customer.findFirst({ where: { id } });
   if (!existing) throw notFound("Customer");
@@ -112,14 +119,16 @@ export async function updateCustomer(tenantId: string, id: string, input: Partia
         await tx.user.update({ where: { id: portalUser.id }, data: { email: input.email } });
         await tx.refreshToken.updateMany({ where: { userId: portalUser.id, revokedAt: null }, data: { revokedAt: new Date() } });
       }
-      return tx.customer.update({
+      const customer = await tx.customer.update({
         where: { id },
         data: {
-          ...input,
+          ...customerInput,
           gstin: "gstin" in input ? input.gstin ?? null : undefined,
           openingBalance: input.openingBalance !== undefined ? new Prisma.Decimal(input.openingBalance) : undefined,
         },
       });
+      const reminders = await saveCustomerReminders(tx, tenantId, id, { paymentReminderEmailEnabled, paymentReminderWhatsappEnabled });
+      return { ...customer, ...reminders };
     });
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {

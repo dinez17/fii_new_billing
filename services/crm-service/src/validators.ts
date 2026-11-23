@@ -9,6 +9,8 @@ export const pagination = z.object({
 export const customerListQuery = pagination.extend(partyListFilters);
 
 export const customerBody = z.object({
+  paymentReminderEmailEnabled: z.boolean().optional(),
+  paymentReminderWhatsappEnabled: z.boolean().optional(),
   whatsappInvoiceEnabled: z.boolean().optional(),
   whatsappPhone: z.string().trim().max(30).nullable().optional().refine(value=>!value||!!normalizeWhatsappPhone(value),"Enter a valid WhatsApp number with country code").transform(value=>value===undefined?undefined:normalizeWhatsappPhone(value)),
   additionalEmails: z.array(z.string().trim().email()).max(10).optional(),

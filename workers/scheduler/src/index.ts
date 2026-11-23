@@ -1,3 +1,4 @@
+import { customerReminders } from "@fii/database/dist/customer-reminders.js";
 /**
  * scheduler — cron producer. Run exactly ONE replica.
  *
@@ -67,6 +68,8 @@ async function dueReminders(): Promise<void> {
       if (t.recurring && (daysOverdue < 3 || daysOverdue % 3 !== 0)) continue;
       const balance = inv.grandTotal.minus(inv.amountPaid).minus(inv.creditedAmount);
       if (balance.lte(0)) continue;
+      const reminders = await customerReminders(inv.tenantId, inv.customerId);
+      if (!reminders.paymentReminderEmailEnabled && !reminders.paymentReminderWhatsappEnabled) continue;
       await publish(TOPICS.NOTIFICATION_SEND, inv.tenantId, makeEnvelope(inv.tenantId, {
         template: t.template,
         customerId: inv.customerId,

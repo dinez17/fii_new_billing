@@ -1,3 +1,4 @@
+import { customerReminders } from "@fii/database/dist/customer-reminders.js";
 import {deliverWhatsappNotification} from "./whatsapp.js";
 import nodemailer, { type Transporter, type SendMailOptions } from "nodemailer";
 import { buildInvoicePdfBuffer, buildReceiptPdfBuffer, buildBusinessDocumentPdfBuffer, businessDocumentRecipient } from "@fii/pdf";
@@ -73,7 +74,10 @@ export async function dispatch(req: SendRequest): Promise<void> {
     ? await prisma.customer.findFirst({ where: { tenantId: req.tenantId, id: req.whatsappCustomerId, whatsappInvoiceEnabled: true } })
     : null;
   const whatsappPhone = normalizeWhatsappPhone(whatsappCustomer?.whatsappPhone || whatsappCustomer?.phone);
+  const reminders = req.refType === "DUE_REMINDER" && req.whatsappCustomerId
+    ? await customerReminders(req.tenantId, req.whatsappCustomerId) : null;
   for (const tpl of templates) {
+    if (reminders && ((tpl.channel === "EMAIL" && !reminders.paymentReminderEmailEnabled) || (tpl.channel === "WHATSAPP" && !reminders.paymentReminderWhatsappEnabled))) continue;
     const body = render(tpl.body, req.vars);
     const subject = tpl.subject ? render(tpl.subject, req.vars) : undefined;
 
@@ -120,6 +124,10 @@ export async function deliverNotification(id: string, suppliedAttachments?: Send
     if (row.channel !== "EMAIL") throw new Error(`${row.channel} delivery provider is not configured; no message was delivered`);
     if (row.refType === "DUE_REMINDER" && row.refId) {
       const invoice = await prisma.invoice.findFirst({ where: { id: row.refId, tenantId: row.tenantId, status: { in: ["UNPAID", "PARTIAL"] } } });
+      if (invoice && !(await customerReminders(row.tenantId, invoice.customerId)).paymentReminderEmailEnabled) {
+        await prisma.notificationLog.update({ where: { id }, data: { status: "FAILED", requiresReview: true, attempts: 5, error: "Automatic email payment reminders disabled for this customer", lockedUntil: null, nextAttemptAt: null } });
+        return;
+      }
       if (!invoice || invoice.grandTotal.minus(invoice.amountPaid).minus(invoice.creditedAmount).lte(0)) {
         await prisma.notificationLog.update({ where: { id }, data: {
           status: "FAILED", requiresReview: true, attempts: 5, error: "Reminder stopped because the invoice no longer has a balance due", lockedUntil: null, nextAttemptAt: null,

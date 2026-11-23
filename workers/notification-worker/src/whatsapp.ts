@@ -1,3 +1,4 @@
+import { customerReminders } from "@fii/database/dist/customer-reminders.js";
 import {prisma, BUSINESS_DOCUMENT_KINDS, type BusinessDocumentKind} from "@fii/database";
 import {buildInvoicePdfBuffer,buildReceiptPdfBuffer,buildBusinessDocumentPdfBuffer,businessDocumentRecipient} from "@fii/pdf";
 import {decryptSecret,normalizeWhatsappPhone,wapiClient,WapiError} from "@fii/common";
@@ -21,6 +22,7 @@ export async function deliverWhatsappNotification(id:string,clientFactory:(confi
     ? await prisma.customer.findFirst({ where: { tenantId: row.tenantId, id: row.refId } })
     : null;
   if (reminder && reminder.grandTotal.minus(reminder.amountPaid).minus(reminder.creditedAmount).lte(0)) throw new WapiError("Invoice no longer has a balance due");
+  if (reminder && !row.providerMessageId && !(await customerReminders(row.tenantId, reminder.customerId)).paymentReminderWhatsappEnabled) throw new WapiError("Automatic WhatsApp payment reminders disabled for this customer");
   const customer=invoice?.customer??receipt?.payment.customer??reminder?.customer??recipient;
   if(!other&&(!customer||customer.tenantId!==row.tenantId||!customer.whatsappInvoiceEnabled))throw new WapiError("Document unavailable or customer WhatsApp delivery is disabled");
   const number=other?.document.number??invoice?.invoiceNumber??receipt?.receiptNumber;

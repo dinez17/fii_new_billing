@@ -11,6 +11,7 @@ import { ActionIcon, IconButton } from "../../components/IconButton";
 import { CustomerAddress } from "../../components/CustomerAddress";
 
 interface CustomerRow {
+  paymentReminderEmailEnabled?: boolean; paymentReminderWhatsappEnabled?: boolean;
   whatsappInvoiceEnabled?: boolean; whatsappPhone?: string | null;
   additionalEmails?: string[]; stateName?: string; installationCity?: string; installationState?: string; installationStateCode?: string; installationPincode?: string;
   id: string; code: string; name: string; phone: string | null; email?: string;
@@ -23,6 +24,7 @@ interface CustomerRow {
 }
 
 interface FormState {
+  paymentReminderEmailEnabled: boolean; paymentReminderWhatsappEnabled: boolean;
   whatsappInvoiceEnabled: boolean; whatsappPhone: string;
   additionalEmails: string; stateName: string; installationCity: string; installationState: string; installationStateCode: string; installationPincode: string;
   id?: string; name: string; phone: string; email: string; gstin: string;
@@ -31,6 +33,7 @@ interface FormState {
 }
 
 const EMPTY: FormState = {
+  paymentReminderEmailEnabled: true, paymentReminderWhatsappEnabled: true,
   whatsappInvoiceEnabled: false, whatsappPhone: "",
   additionalEmails: "", stateName: "", installationCity: "", installationState: "", installationStateCode: "", installationPincode: "",
   name: "", phone: "", email: "", gstin: "", gstTreatment: "B2C",
@@ -81,6 +84,7 @@ export function CustomersPage() {
   const save = useMutation({
     mutationFn: async (f: FormState) => {
       const body = {
+        paymentReminderEmailEnabled: f.paymentReminderEmailEnabled, paymentReminderWhatsappEnabled: f.paymentReminderWhatsappEnabled,
         whatsappInvoiceEnabled:f.whatsappInvoiceEnabled,whatsappPhone:f.whatsappPhone,
         additionalEmails: f.additionalEmails.split(/[,;\n]/).map((email) => email.trim()).filter(Boolean),
         stateName: f.stateName, installationCity: f.installationCity, installationState: f.installationState,
@@ -176,6 +180,7 @@ export function CustomersPage() {
                   <>
                     <IconButton className="small" onClick={() => { setCopyInstallation(false); setForm({
                       additionalEmails: (c.additionalEmails ?? []).join(", "), stateName: c.stateName ?? "", installationCity: c.installationCity ?? "", installationState: c.installationState ?? "", installationStateCode: c.installationStateCode ?? "", installationPincode: c.installationPincode ?? "",
+                      paymentReminderEmailEnabled: c.paymentReminderEmailEnabled ?? true, paymentReminderWhatsappEnabled: c.paymentReminderWhatsappEnabled ?? true,
                       whatsappInvoiceEnabled:c.whatsappInvoiceEnabled??false,whatsappPhone:c.whatsappPhone??"",
                       id: c.id, name: c.name, phone: c.phone ?? "", email: c.email ?? "",
                       gstin: c.gstin ?? "", gstTreatment: c.gstTreatment,
@@ -259,6 +264,12 @@ export function CustomersPage() {
             <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             <label>Phone (if available)</label>
             <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+            <fieldset style={{gridColumn:"1 / -1"}}>
+              <legend>Automatic payment reminders</legend>
+              <label><input type="checkbox" checked={form.paymentReminderEmailEnabled} onChange={e=>setForm({...form,paymentReminderEmailEnabled:e.target.checked})}/>Email reminders</label>
+              <label><input type="checkbox" checked={form.paymentReminderWhatsappEnabled} onChange={e=>setForm({...form,paymentReminderWhatsappEnabled:e.target.checked})}/>WhatsApp reminders</label>
+              <small>Applies to upcoming, due-today and overdue reminders. Manual email and WhatsApp sending stays available. WhatsApp reminders also require WhatsApp delivery enabled below.</small>
+            </fieldset>
             <label><input type="checkbox" checked={form.whatsappInvoiceEnabled} onChange={e=>setForm({...form,whatsappInvoiceEnabled:e.target.checked})}/>Send invoice and receipt PDFs on WhatsApp</label>
             {form.whatsappInvoiceEnabled&&<><label>WhatsApp number (optional if the customer phone uses WhatsApp)</label><input placeholder="+91 9876543210" value={form.whatsappPhone} onChange={e=>setForm({...form,whatsappPhone:e.target.value})}/><small>Delivery uses this customer's selected WhatsApp setup. Configure the tenant's WhatsApp service before automatic sending.</small></>}
             <label>Primary Email (needed for portal access)</label>
