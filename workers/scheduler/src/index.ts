@@ -1,3 +1,4 @@
+import { reminderDateKey, isOutstandingReminderDay, outstandingReminders, outstandingReminderVars } from "@fii/database/dist/outstanding-reminders.js";
 import { customerReminders } from "@fii/database/dist/customer-reminders.js";
 /**
  * scheduler — cron producer. Run exactly ONE replica.
@@ -5,7 +6,7 @@ import { customerReminders } from "@fii/database/dist/customer-reminders.js";
  * Jobs (IST assumed via TZ env or host clock):
  *   0 1 1 * *     prepaid billing for the new month (1st, 01:00)
  *   0 23 28-31 * * postpaid billing IF tomorrow is the 1st (month end, 23:00)
- *   0 9 * * *     payment due reminders (T-3, T-0, then every 3 overdue days)
+ *   0 9 * * *     customer outstanding reminders (20th and 25th only)
  */
 import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -42,52 +43,21 @@ export async function publishBilling(cycleType: "PREPAID" | "POSTPAID", year: nu
   return tenantIds.length;
 }
 
-async function dueReminders(): Promise<void> {
-  // Historical imports must not trigger an unsolicited reminder campaign.
-  // A user may still send an invoice explicitly from the billing screen.
-  const historical = await prisma.legacyRecord.findMany({ where: { targetModel: "invoice", status: "IMPORTED", targetId: { not: null } }, select: { targetId: true } });
-  const tenantIds = await activeTenants();
-  const historicalIds = historical.map((row) => row.targetId!);
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const targets = [
-    { offsetDays: 3, template: "DUE_REMINDER_UPCOMING" },
-    { offsetDays: 0, template: "DUE_REMINDER_TODAY" },
-    { offsetDays: -3, template: "DUE_REMINDER_OVERDUE", recurring: true },
-  ];
-  for (const t of targets) {
-    const day = new Date(today.getTime() + t.offsetDays * 86_400_000);
-    const next = new Date(day.getTime() + 86_400_000);
-    const dayNumber = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
-    const invoices = await prisma.invoice.findMany({
-      where: { tenantId: { in: tenantIds }, id: { notIn: historicalIds }, status: { in: ["UNPAID", "PARTIAL"] }, dueDate: t.recurring ? { lt: next } : { gte: day, lt: next } },
-      include: { customer: { select: { name: true } } },
-    });
-    let queued = 0;
-    for (const inv of invoices) {
-      const daysOverdue = dayNumber(today) - dayNumber(inv.dueDate);
-      if (t.recurring && (daysOverdue < 3 || daysOverdue % 3 !== 0)) continue;
-      const balance = inv.grandTotal.minus(inv.amountPaid).minus(inv.creditedAmount);
-      if (balance.lte(0)) continue;
-      const reminders = await customerReminders(inv.tenantId, inv.customerId);
-      if (!reminders.paymentReminderEmailEnabled && !reminders.paymentReminderWhatsappEnabled) continue;
-      await publish(TOPICS.NOTIFICATION_SEND, inv.tenantId, makeEnvelope(inv.tenantId, {
-        template: t.template,
-        customerId: inv.customerId,
-        invoiceId: inv.id,
-        reminderDueDate: inv.dueDate.toISOString(),
-        // Keep the original key for the first reminder so it is never duplicated.
-        ...(t.recurring && daysOverdue > 3 ? { reminderOccurrence: daysOverdue } : {}),
-        vars: {
-          customerName: inv.customer.name,
-          invoiceNumber: inv.invoiceNumber,
-          amount: balance.toFixed(2),
-          dueDate: inv.dueDate.toLocaleDateString("en-IN"),
-        },
-      }));
-      queued++;
-    }
-    if (queued) log.info({ template: t.template, count: queued }, "reminders queued");
+export async function dueReminders(now = new Date(), publishNotification = publish): Promise<void> {
+  const date = reminderDateKey(now);
+  if (!isOutstandingReminderDay(date)) return;
+  const customers = await outstandingReminders(await activeTenants(), date);
+  let queued = 0;
+  for (const customer of customers) {
+    const reminders = await customerReminders(customer.tenantId, customer.customerId);
+    if (!reminders.paymentReminderEmailEnabled && !reminders.paymentReminderWhatsappEnabled) continue;
+    await publishNotification(TOPICS.NOTIFICATION_SEND, customer.tenantId, makeEnvelope(customer.tenantId, {
+      template: "DUE_REMINDER_OVERDUE", customerId: customer.customerId, reminderDate: date,
+      vars: outstandingReminderVars(customer, date),
+    }));
+    queued++;
   }
+  log.info({ date, customers: queued }, "customer outstanding reminders queued");
 }
 
 /** Nightly full DB backup with retention (needs pg_dump on the host). */
@@ -127,12 +97,12 @@ cron.schedule(process.env.CRON_POSTPAID ?? "0 23 28-31 * *", () => {
   void publishBilling("POSTPAID", now.getFullYear(), now.getMonth()).catch((e) => log.error(String(e)));
 });
 
-cron.schedule(process.env.CRON_REMINDERS ?? "0 9 * * *", () => {
+cron.schedule(process.env.CRON_REMINDERS ?? "0 9 20,25 * *", () => {
   void dueReminders().catch((e) => log.error(String(e)));
-});
+}, { timezone: "Asia/Kolkata" });
 
 const stopOps = startOpsServer({ name: "scheduler", port: Number(process.env.SCHEDULER_OPS_PORT ?? 9104), checks: [{ name: "db", check: async () => { await prisma.$queryRaw`SELECT 1`; } }] });
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => { stopOps(); void prisma.$disconnect().finally(() => process.exit(0)); });
 }
-log.info({ internalBackupEnabled: process.env.INTERNAL_BACKUP_ENABLED !== "false" }, "scheduler started (prepaid 1st 01:00 · postpaid month-end 23:00 · reminders 09:00)");
+log.info({ internalBackupEnabled: process.env.INTERNAL_BACKUP_ENABLED !== "false" }, "scheduler started (prepaid 1st 01:00 · postpaid month-end 23:00 · outstanding reminders 20th/25th 09:00 IST)");

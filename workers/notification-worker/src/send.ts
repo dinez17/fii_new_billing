@@ -1,3 +1,4 @@
+import { reminderDateKey, outstandingReminders, outstandingReminderVars } from "@fii/database/dist/outstanding-reminders.js";
 import { customerReminders } from "@fii/database/dist/customer-reminders.js";
 import {deliverWhatsappNotification} from "./whatsapp.js";
 import nodemailer, { type Transporter, type SendMailOptions } from "nodemailer";
@@ -74,7 +75,7 @@ export async function dispatch(req: SendRequest): Promise<void> {
     ? await prisma.customer.findFirst({ where: { tenantId: req.tenantId, id: req.whatsappCustomerId, whatsappInvoiceEnabled: true } })
     : null;
   const whatsappPhone = normalizeWhatsappPhone(whatsappCustomer?.whatsappPhone || whatsappCustomer?.phone);
-  const reminders = req.refType === "DUE_REMINDER" && req.whatsappCustomerId
+  const reminders = ["DUE_REMINDER", "CUSTOMER_OUTSTANDING_REMINDER"].includes(req.refType ?? "") && req.whatsappCustomerId
     ? await customerReminders(req.tenantId, req.whatsappCustomerId) : null;
   for (const tpl of templates) {
     if (reminders && ((tpl.channel === "EMAIL" && !reminders.paymentReminderEmailEnabled) || (tpl.channel === "WHATSAPP" && !reminders.paymentReminderWhatsappEnabled))) continue;
@@ -98,7 +99,7 @@ export async function dispatch(req: SendRequest): Promise<void> {
         body,
         status: "QUEUED" as const,
         nextAttemptAt: new Date(),
-        refType: tpl.channel === "WHATSAPP" ? (req.whatsappInvoiceId ? "WHATSAPP_DUE" : "WHATSAPP_TEXT") : req.refType,
+        refType: tpl.channel === "WHATSAPP" ? (req.refType === "CUSTOMER_OUTSTANDING_REMINDER" ? "WHATSAPP_OUTSTANDING" : req.whatsappInvoiceId ? "WHATSAPP_DUE" : "WHATSAPP_TEXT") : req.refType,
         refId: tpl.channel === "WHATSAPP" ? (req.whatsappInvoiceId ?? req.whatsappCustomerId) : req.refId,
     };
     const dedupeKey = req.dedupeKey ? tpl.channel + ":" + req.dedupeKey : undefined;
@@ -122,18 +123,24 @@ export async function deliverNotification(id: string, suppliedAttachments?: Send
   const row = await prisma.notificationLog.findUniqueOrThrow({ where: { id } });
   try {
     if (row.channel !== "EMAIL") throw new Error(`${row.channel} delivery provider is not configured; no message was delivered`);
-    if (row.refType === "DUE_REMINDER" && row.refId) {
-      const invoice = await prisma.invoice.findFirst({ where: { id: row.refId, tenantId: row.tenantId, status: { in: ["UNPAID", "PARTIAL"] } } });
-      if (invoice && !(await customerReminders(row.tenantId, invoice.customerId)).paymentReminderEmailEnabled) {
-        await prisma.notificationLog.update({ where: { id }, data: { status: "FAILED", requiresReview: true, attempts: 5, error: "Automatic email payment reminders disabled for this customer", lockedUntil: null, nextAttemptAt: null } });
+    if (row.refType === "DUE_REMINDER") {
+      await prisma.notificationLog.update({ where: { id }, data: { status: "FAILED", requiresReview: true, attempts: 5, error: "Invoice reminders replaced by customer outstanding reminders on the 20th and 25th", lockedUntil: null, nextAttemptAt: null } });
+      return;
+    }
+    if (row.refType === "CUSTOMER_OUTSTANDING_REMINDER" && row.refId) {
+      const date = reminderDateKey();
+      const [balance] = row.dedupeKey?.endsWith(":" + date) ? await outstandingReminders([row.tenantId], date, row.refId) : [];
+      const preferences = await customerReminders(row.tenantId, row.refId);
+      if (!balance || !preferences.paymentReminderEmailEnabled) {
+        await prisma.notificationLog.update({ where: { id }, data: { status: "FAILED", requiresReview: true, attempts: 5, error: "Outstanding reminder stopped: disabled, settled or outside its scheduled date", lockedUntil: null, nextAttemptAt: null } });
         return;
       }
-      if (!invoice || invoice.grandTotal.minus(invoice.amountPaid).minus(invoice.creditedAmount).lte(0)) {
-        await prisma.notificationLog.update({ where: { id }, data: {
-          status: "FAILED", requiresReview: true, attempts: 5, error: "Reminder stopped because the invoice no longer has a balance due", lockedUntil: null, nextAttemptAt: null,
-        } });
-        return;
-      }
+      const template = await prisma.notificationTemplate.findFirst({ where: { tenantId: row.tenantId, code: "DUE_REMINDER_OVERDUE", channel: "EMAIL", isActive: true } });
+      if (!template) throw new Error("Outstanding reminder template disabled");
+      const vars = outstandingReminderVars(balance, date);
+      row.body = render(template.body, vars);
+      row.subject = template.subject ? render(template.subject, vars) : null;
+      await prisma.notificationLog.update({ where: { id }, data: { body: row.body, subject: row.subject } });
     }
     let attachments = suppliedAttachments;
     if (row.refType === "INVOICE" && row.refId) {

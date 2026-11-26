@@ -1,3 +1,4 @@
+import { reminderDateKey, outstandingReminders, outstandingReminderVars } from "@fii/database/dist/outstanding-reminders.js";
 /**
  * notification-worker — turns domain events into customer notifications.
  *
@@ -34,9 +35,14 @@ async function handle(topic: string, event: EventEnvelope): Promise<void> {
         invoiceId?: string;
         reminderDueDate?: string;
         reminderOccurrence?: number;
+        reminderDate?: string;
         to?: { email?: string | null; phone?: string | null };
         vars?: Record<string, string>;
       };
+      const outstandingReminder = p.template === "DUE_REMINDER_OVERDUE" && !!p.customerId && !!p.reminderDate;
+      // Discard invoice-based reminders still waiting on Kafka after the schedule change.
+      if (p.template.startsWith("DUE_REMINDER_") && !outstandingReminder) break;
+      if (outstandingReminder && p.reminderDate !== reminderDateKey()) break;
       let to = p.to;
       let vars = p.vars ?? {};
       if (p.customerId && !to) {
@@ -44,14 +50,19 @@ async function handle(topic: string, event: EventEnvelope): Promise<void> {
         to = { email: c.billingEmail, phone: c.phone };
         vars = { customerName: c.name, ...vars };
       }
+      if (outstandingReminder) {
+        const [balance] = await outstandingReminders([tenantId], p.reminderDate!, p.customerId);
+        if (!balance) break;
+        vars = outstandingReminderVars(balance, p.reminderDate!);
+      }
       if (p.invoiceId) {
         const invoice = await prisma.invoice.findFirst({ where: { id: p.invoiceId, tenantId, customerId: p.customerId, status: { in: ["UNPAID", "PARTIAL"] } } });
         if (!invoice || invoice.dueDate.toISOString() !== p.reminderDueDate || invoice.grandTotal.minus(invoice.amountPaid).minus(invoice.creditedAmount).lte(0)) break;
         vars = { ...vars, invoiceNumber: invoice.invoiceNumber, amount: invoice.grandTotal.minus(invoice.amountPaid).minus(invoice.creditedAmount).toFixed(2) };
       }
-      await dispatch({ tenantId, templateCode: p.template, to: to ?? {}, vars, refType: p.invoiceId ? "DUE_REMINDER" : "CUSTOM", refId: p.invoiceId ?? p.customerId,
+      await dispatch({ tenantId, templateCode: p.template, to: to ?? {}, vars, refType: outstandingReminder ? "CUSTOMER_OUTSTANDING_REMINDER" : p.invoiceId ? "DUE_REMINDER" : "CUSTOM", refId: p.invoiceId ?? p.customerId,
         whatsappCustomerId: p.customerId, whatsappInvoiceId: p.invoiceId,
-        dedupeKey: p.invoiceId ? [p.template, p.invoiceId, p.reminderDueDate, p.reminderOccurrence].filter(value => value !== undefined).join(":") : event.eventId });
+        dedupeKey: outstandingReminder ? `${p.template}:CUSTOMER:${p.customerId}:${p.reminderDate}` : p.invoiceId ? [p.template, p.invoiceId, p.reminderDueDate, p.reminderOccurrence].filter(value => value !== undefined).join(":") : event.eventId });
       break;
     }
     case TOPICS.INVOICE_CREATED: {

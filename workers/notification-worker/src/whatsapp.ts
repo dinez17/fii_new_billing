@@ -1,3 +1,4 @@
+import { reminderDateKey, outstandingReminders, outstandingReminderVars } from "@fii/database/dist/outstanding-reminders.js";
 import { customerReminders } from "@fii/database/dist/customer-reminders.js";
 import {prisma, BUSINESS_DOCUMENT_KINDS, type BusinessDocumentKind} from "@fii/database";
 import {buildInvoicePdfBuffer,buildReceiptPdfBuffer,buildBusinessDocumentPdfBuffer,businessDocumentRecipient} from "@fii/pdf";
@@ -9,7 +10,7 @@ export async function deliverWhatsappNotification(id:string,clientFactory:(confi
  if(!claimed.count)return;
  const row=await prisma.notificationLog.findUniqueOrThrow({where:{id}});
  try{
-  const text = row.refType === "WHATSAPP_TEXT" || row.refType === "WHATSAPP_DUE";
+  const text = row.refType === "WHATSAPP_TEXT" || row.refType === "WHATSAPP_DUE" || row.refType === "WHATSAPP_OUTSTANDING";
   const business=BUSINESS_DOCUMENT_KINDS.includes(row.refType as BusinessDocumentKind);
   if(!row.refId||(!text&&!business&&!["INVOICE","RECEIPT"].includes(row.refType??"")))throw new WapiError("Unsupported WhatsApp document");
   const invoice=row.refType==="INVOICE"?await prisma.invoice.findFirst({where:{tenantId:row.tenantId,id:row.refId,status:{notIn:["DRAFT","CANCELLED"]}},include:{customer:true}}):null;
@@ -18,9 +19,20 @@ export async function deliverWhatsappNotification(id:string,clientFactory:(confi
   const reminder = row.refType === "WHATSAPP_DUE"
     ? await prisma.invoice.findFirst({ where: { tenantId: row.tenantId, id: row.refId, status: { in: ["UNPAID", "PARTIAL"] } }, include: { customer: true } })
     : null;
-  const recipient = row.refType === "WHATSAPP_TEXT"
+  const recipient = ["WHATSAPP_TEXT", "WHATSAPP_OUTSTANDING"].includes(row.refType ?? "")
     ? await prisma.customer.findFirst({ where: { tenantId: row.tenantId, id: row.refId } })
     : null;
+  if (row.refType === "WHATSAPP_DUE" && !row.providerMessageId) throw new WapiError("Invoice reminders replaced by customer outstanding reminders on the 20th and 25th");
+  if (row.refType === "WHATSAPP_OUTSTANDING" && !row.providerMessageId) {
+    const date = reminderDateKey();
+    const [balance] = row.dedupeKey?.endsWith(":" + date) ? await outstandingReminders([row.tenantId], date, row.refId) : [];
+    if (!balance || !(await customerReminders(row.tenantId, row.refId)).paymentReminderWhatsappEnabled) throw new WapiError("Outstanding reminder stopped: disabled, settled or outside its scheduled date");
+    const template = await prisma.notificationTemplate.findFirst({ where: { tenantId: row.tenantId, code: "DUE_REMINDER_OVERDUE", channel: "WHATSAPP", isActive: true } });
+    if (!template) throw new WapiError("Outstanding reminder template disabled");
+    const vars = outstandingReminderVars(balance, date);
+    row.body = template.body.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, key: string) => vars[key] ?? "");
+    await prisma.notificationLog.update({ where: { id }, data: { body: row.body } });
+  }
   if (reminder && reminder.grandTotal.minus(reminder.amountPaid).minus(reminder.creditedAmount).lte(0)) throw new WapiError("Invoice no longer has a balance due");
   if (reminder && !row.providerMessageId && !(await customerReminders(row.tenantId, reminder.customerId)).paymentReminderWhatsappEnabled) throw new WapiError("Automatic WhatsApp payment reminders disabled for this customer");
   const customer=invoice?.customer??receipt?.payment.customer??reminder?.customer??recipient;
