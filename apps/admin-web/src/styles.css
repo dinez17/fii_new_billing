@@ -283,3 +283,23 @@ td code { white-space: nowrap; }
 .payments-table td:last-child { min-width:190px; }
 .payments-table td:last-child .badge { display:block; width:fit-content; margin-bottom:4px; }
 .payments-table .small { padding:4px 6px; }
+
+.advance-page { max-width: 1160px; margin-inline: auto; }
+.advance-fields { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+.advance-selectors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.advance-selectors select { display: block; width: 100%; }
+.advance-invoice-heading, .advance-footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+.advance-invoice-heading { margin-bottom: 14px; }
+.advance-invoice-heading h3 { margin: 0; }
+.advance-table-scroll { overflow-x: auto; }
+.advance-invoices table { width: 100%; min-width: 520px; font-variant-numeric: tabular-nums; }
+.advance-invoices th:not(:first-child), .advance-invoices td:not(:first-child) { text-align: right; }
+.advance-invoices input { width: 8rem; max-width: 100%; text-align: right; }
+.advance-summary { display: flex; flex-wrap: wrap; gap: 12px 26px; margin: 0; }
+.advance-summary dt { font-size: .85em; }
+.advance-summary dd { margin: 3px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.advance-footer .actions { margin: 0 0 0 auto; display: flex; gap: 8px; }
+@media (max-width: 760px) {
+  .advance-selectors { grid-template-columns: minmax(0, 1fr); }
+  .advance-footer .actions { width: 100%; justify-content: flex-end; }
+}

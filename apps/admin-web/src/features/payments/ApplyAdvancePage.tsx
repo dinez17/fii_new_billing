@@ -58,19 +58,21 @@ export function ApplyAdvancePage() {
     setAmounts(next);
   }
 
-  return <section aria-labelledby="apply-advance-title">
+  return <section className="advance-page" aria-labelledby="apply-advance-title">
     <div className="page-heading">
       <h2 className="page-title" id="apply-advance-title">Apply advance</h2>
       <button onClick={close} disabled={apply.isPending}>Back to payments</button>
     </div>
-    {apply.data ? <>
+    {apply.data ? <div className="card" role="status">
       <p>Applied {money.format(Number(apply.data.applied))} from receipt {apply.data.receiptNumber}.</p>
       <p>Remaining advance {money.format(Number(apply.data.remaining))}.</p>
       <div className="actions"><button onClick={close}>Done</button></div>
-    </> : <>
-      <fieldset disabled={apply.isPending}>
+    </div> : <>
+      <fieldset className="advance-fields" disabled={apply.isPending}>
+        <div className="card advance-selectors"><div>
         <label>Customer</label>
         <EntitySelect kind="customers" value={customerId} onChange={id => { setCustomerId(id); setPaymentId(""); reset(); }}/>
+        </div><div>
         {options.isFetching && <p role="status">Loading advances and outstanding invoices…</p>}
         {options.isError && <p className="error">{errMessage(options.error)}</p>}
         {options.data && <>
@@ -82,27 +84,36 @@ export function ApplyAdvancePage() {
               </option>)}
             </select>
           </label> : <p>No unapplied advance receipts for this customer.</p>}
-          {receipt && (options.data.invoices.length ? <>
-            <div className="toolbar"><button onClick={autoAllocate} disabled={options.isFetching}>Auto-allocate oldest first</button></div>
-            <table><thead><tr><th>Invoice</th><th>Outstanding</th><th>Apply ₹</th></tr></thead><tbody>
+        </>}
+        </div></div>
+          {receipt && (options.data?.invoices.length ? <div className="card advance-invoices">
+            <div className="advance-invoice-heading"><h3>Outstanding invoices</h3><button onClick={autoAllocate} disabled={options.isFetching}>Auto-allocate oldest first</button></div>
+            <div className="advance-table-scroll">
+            <table><thead><tr><th>Invoice</th><th>Outstanding</th><th>Apply ₹</th><th>Balance after</th></tr></thead><tbody>
               {options.data.invoices.map(invoice => <tr key={invoice.id}>
                 <td>{invoice.invoiceNumber}<br/><small>{formatDate(invoice.invoiceDate)}</small></td>
                 <td>{money.format(Number(invoice.balance))}</td>
                 <td><input type="number" min="0" step="0.01" max={invoice.balance}
                   aria-label={`Amount to apply to ${invoice.invoiceNumber}`} value={amounts[invoice.id] ?? ""}
                   onChange={e => { setAmounts({ ...amounts, [invoice.id]: e.target.value }); setRequestId(crypto.randomUUID()); apply.reset(); }}/></td>
+                <td>{money.format((cents(invoice.balance) - cents(amounts[invoice.id] || "0")) / 100)}</td>
               </tr>)}
-            </tbody></table>
-            <p>Applying {money.format(total / 100)} of {money.format(remaining / 100)} available.</p>
+            </tbody></table></div>
             {total > remaining && <p className="error">The total exceeds the available advance.</p>}
-          </> : <p>This customer has no outstanding invoices.</p>)}
-        </>}
+          </div> : <p className="card">This customer has no outstanding invoices.</p>)}
       </fieldset>
       {apply.isError && <p className="error">{errMessage(apply.error)}</p>}
-      <div className="actions">
+      <div className="card advance-footer">
+        {receipt && <dl className="advance-summary" aria-live="polite">
+          <div><dt>Available advance</dt><dd>{money.format(remaining / 100)}</dd></div>
+          <div><dt>Applying</dt><dd>{money.format(total / 100)}</dd></div>
+          <div><dt>Advance remaining</dt><dd>{money.format((remaining - total) / 100)}</dd></div>
+        </dl>}
+        <div className="actions">
         <button onClick={close} disabled={apply.isPending}>Cancel</button>
         <button className="primary" disabled={!receipt || !valid || total <= 0 || total > remaining || allocation.length > 100 || apply.isPending || options.isFetching}
           onClick={() => apply.mutate()}>{apply.isPending ? "Applying…" : "Apply advance"}</button>
+        </div>
       </div>
     </>}
   </section>;

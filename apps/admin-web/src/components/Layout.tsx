@@ -167,7 +167,8 @@ export function Layout() {
   const activeGroup = NAV.find((e): e is NavGroup =>
     isGroup(e) && e.items.some((i) => (!i.permission || hasPerm(i.permission)) && location.pathname.startsWith(i.path)),
   )?.label ?? null;
-  const currentPage = NAV.flatMap(entry => isGroup(entry) ? entry.items : [entry]).find(item => location.pathname === item.path)?.label ?? "Workspace";
+  const isAdvanceEntry = location.pathname === "/payments/apply-advance";
+  const currentPage = isAdvanceEntry ? "Apply advance" : NAV.flatMap(entry => isGroup(entry) ? entry.items : [entry]).find(item => location.pathname === item.path)?.label ?? "Workspace";
   const [openGroup, setOpenGroup] = useState<string | null>(activeGroup);
 
   async function onLogout() {
@@ -209,7 +210,7 @@ export function Layout() {
           </div>
         </header>
         <main className="content">
-          {hasPerm("report:export") && <PageExport key={location.pathname} title={currentPage} tenant={branding.data?.name} content={pageContent} />}
+          {!isAdvanceEntry && hasPerm("report:export") && <PageExport key={location.pathname} title={currentPage} tenant={branding.data?.name} content={pageContent} />}
           <div ref={pageContent}><Outlet /></div>
         </main>
       </div>
