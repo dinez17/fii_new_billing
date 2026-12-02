@@ -1,3 +1,4 @@
+import { useNavigate } from "react-router-dom";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { EntitySelect } from "../../components/EntitySelect";
@@ -12,7 +13,9 @@ interface AdvanceOptions {
 const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
 const cents = (value: string) => Math.round(Number(value) * 100);
 
-export function ApplyAdvanceModal({ close }: { close: () => void }) {
+export function ApplyAdvancePage() {
+  const navigate = useNavigate();
+  const close = () => navigate("/payments");
   const qc = useQueryClient();
   const [customerId, setCustomerId] = useState("");
   const [paymentId, setPaymentId] = useState("");
@@ -39,8 +42,27 @@ export function ApplyAdvanceModal({ close }: { close: () => void }) {
   });
   const reset = () => { setAmounts({}); setRequestId(crypto.randomUUID()); apply.reset(); };
 
-  return <div className="modal-overlay"><div className="modal" role="dialog" aria-modal="true" aria-labelledby="apply-advance-title">
-    <h3 id="apply-advance-title">Apply advance</h3>
+  function autoAllocate() {
+    let available = remaining;
+    const next: Record<string, string> = {};
+    const invoices = [...(options.data?.invoices ?? [])].sort((a, b) =>
+      a.invoiceDate.localeCompare(b.invoiceDate) || a.invoiceNumber.localeCompare(b.invoiceNumber, "en", { numeric: true }) || a.id.localeCompare(b.id));
+    for (const invoice of invoices.slice(0, 100)) {
+      if (available <= 0) break;
+      const amount = Math.min(available, cents(invoice.balance));
+      if (amount <= 0) continue;
+      next[invoice.id] = (amount / 100).toFixed(2);
+      available -= amount;
+    }
+    reset();
+    setAmounts(next);
+  }
+
+  return <section aria-labelledby="apply-advance-title">
+    <div className="page-heading">
+      <h2 className="page-title" id="apply-advance-title">Apply advance</h2>
+      <button onClick={close} disabled={apply.isPending}>Back to payments</button>
+    </div>
     {apply.data ? <>
       <p>Applied {money.format(Number(apply.data.applied))} from receipt {apply.data.receiptNumber}.</p>
       <p>Remaining advance {money.format(Number(apply.data.remaining))}.</p>
@@ -61,6 +83,7 @@ export function ApplyAdvanceModal({ close }: { close: () => void }) {
             </select>
           </label> : <p>No unapplied advance receipts for this customer.</p>}
           {receipt && (options.data.invoices.length ? <>
+            <div className="toolbar"><button onClick={autoAllocate} disabled={options.isFetching}>Auto-allocate oldest first</button></div>
             <table><thead><tr><th>Invoice</th><th>Outstanding</th><th>Apply ₹</th></tr></thead><tbody>
               {options.data.invoices.map(invoice => <tr key={invoice.id}>
                 <td>{invoice.invoiceNumber}<br/><small>{formatDate(invoice.invoiceDate)}</small></td>
@@ -82,5 +105,5 @@ export function ApplyAdvanceModal({ close }: { close: () => void }) {
           onClick={() => apply.mutate()}>{apply.isPending ? "Applying…" : "Apply advance"}</button>
       </div>
     </>}
-  </div></div>;
+  </section>;
 }

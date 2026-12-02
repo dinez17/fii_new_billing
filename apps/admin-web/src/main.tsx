@@ -23,6 +23,7 @@ import { SalesDocumentsPage } from "./features/quotations/SalesDocumentsPage";
 import { SalesDocumentForm } from "./features/quotations/SalesDocumentForm";
 import { NotesPage } from "./features/notes/NotesPage";
 import { TdsReport } from "./features/payments/TdsReport";
+import { ApplyAdvancePage } from "./features/payments/ApplyAdvancePage";
 import { PaymentsPage } from "./features/payments/PaymentsPage";
 import { FinancialControlsPage } from "./features/accounting/FinancialControlsPage";
 import { BillingRunsPage } from "./features/billing-runs/BillingRunsPage";
@@ -93,6 +94,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
             <Route path="/invoices/:id/edit" element={<ProtectedRoute permission="invoice:update"><NewInvoicePage /></ProtectedRoute>} />
             <Route path="/notes" element={<ProtectedRoute permission="credit_note:read"><NotesPage /></ProtectedRoute>} />
             <Route path="/reports/tds" element={<ProtectedRoute permission="payment:read"><TdsReport /></ProtectedRoute>} />
+            <Route path="/payments/apply-advance" element={<ProtectedRoute permission="payment:update"><ApplyAdvancePage /></ProtectedRoute>} />
             <Route path="/payments/new" element={<ProtectedRoute permission="payment:create"><PaymentsPage key="payment-entry" entryOnly /></ProtectedRoute>} />
             <Route path="/payments" element={<ProtectedRoute permission="payment:read"><PaymentsPage key="payment-list" /></ProtectedRoute>} />
             <Route path="/billing-runs" element={<ProtectedRoute permission="billing_run:read"><BillingRunsPage /></ProtectedRoute>} />
