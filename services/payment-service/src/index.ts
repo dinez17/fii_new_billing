@@ -1,3 +1,4 @@
+import { advanceBody, applyAdvance, listAdvances } from "./services/advance.js";
 import {z} from "zod";
 import {sendReceipt} from "./services/receipt-delivery.js";
 import express from "express";
@@ -43,6 +44,13 @@ paymentsRouter.get("/tds-details/:customerId", authorize("payment:read"), h(asyn
 }));
 paymentsRouter.post("/:id/tds-review", authorize("payment:update"), h(async (req,res) => {
   res.json(await payments.saveTdsReview(req.auth!.tenantId, req.auth!.sub, req.params.id, parse(payments.tdsReviewBody, req.body)));
+}));
+paymentsRouter.get("/advances/:customerId", authorize("payment:update"), h(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(await listAdvances(req.auth!.tenantId, req.params.customerId));
+}));
+paymentsRouter.post("/:id/apply-advance", authorize("payment:update"), h(async (req, res) => {
+  res.json(await applyAdvance(req.auth!.tenantId, req.auth!.sub, req.params.id, parse(advanceBody, req.body)));
 }));
 paymentsRouter.get("/:id", authorize("payment:read"), h(async (req, res) => {
   res.json(await payments.getPayment(req.auth!.tenantId, req.params.id));

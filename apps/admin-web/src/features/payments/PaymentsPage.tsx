@@ -1,3 +1,4 @@
+import { ApplyAdvanceModal } from "./ApplyAdvanceModal";
 import { useNavigate } from "react-router-dom";
 import { calculateTdsSettlement } from "./tds-calculation";
 import {WriteOffModal} from "../invoices/WriteOffModal";
@@ -26,6 +27,7 @@ const inr = (v: unknown) => `₹${Number(v).toLocaleString("en-IN", { minimumFra
 
 export function PaymentsPage({ entryOnly = false }: { entryOnly?: boolean }) {
   const navigate = useNavigate();
+  const [applyingAdvance, setApplyingAdvance] = useState(false);
   const customerEntry = useRef<HTMLDivElement>(null);
   const [savedNext, setSavedNext] = useState(false);
   const [automaticTds, setAutomaticTds] = useState(true);
@@ -159,7 +161,7 @@ export function PaymentsPage({ entryOnly = false }: { entryOnly?: boolean }) {
   return (
     <>
       {!entryOnly && <>
-      <div className="page-heading"><h2 className="page-title">Payments</h2><div className="page-heading-actions">{hasPerm("payment:create") && (
+      <div className="page-heading"><h2 className="page-title">Payments</h2><div className="page-heading-actions">{hasPerm("payment:update") && <button onClick={() => setApplyingAdvance(true)}>Apply advance</button>}{hasPerm("payment:create") && (
           <button className="primary" onClick={() => navigate("/payments/new")}>+ Record Payment</button>
         )}</div></div>
       <div className="toolbar">
@@ -210,6 +212,7 @@ export function PaymentsPage({ entryOnly = false }: { entryOnly?: boolean }) {
         {reverse.isError && <div className="error">{errMessage(reverse.error)}</div>}
         <div className="actions"><button disabled={reverse.isPending} onClick={() => setReversing(null)}>Keep receipt</button><button disabled={reverse.isPending || reverseReason.trim().length < 10} onClick={() => reverse.mutate()}>Confirm reversal</button></div>
       </div></div>}
+      {applyingAdvance && <ApplyAdvanceModal close={() => setApplyingAdvance(false)}/>}
       {writeOffPicking && <div className="modal-overlay"><div className="modal" role="dialog" aria-modal="true"><h3>Select invoice to write off</h3><p>No money is received. The write-off records an expense and reduces the selected invoice balance.</p><label>Customer</label><EntitySelect kind="customers" value={form.customerId} onChange={id=>{setForm({...form,customerId:id});setWriteOffInvoiceId("");}}/><label htmlFor="write-off-invoice">Invoice</label><select id="write-off-invoice" value={writeOffInvoiceId} onChange={e=>setWriteOffInvoiceId(e.target.value)}><option value="">Select outstanding invoice</option>{openInvoices.data?.map(i=><option key={i.id} value={i.id}>{i.invoiceNumber} — {inr(invBalance(i))}</option>)}</select>{openInvoices.isError&&<div className="error">{errMessage(openInvoices.error)}</div>}<div className="actions"><button onClick={()=>{setWriteOffPicking(false);if(entryOnly)navigate("/payments");}}>Cancel</button><button disabled={!writeOffInvoiceId} onClick={()=>{const invoice=openInvoices.data?.find(i=>i.id===writeOffInvoiceId);if(invoice){setWriteOffInvoice(invoice);setWriteOffPicking(false);}}}>Continue write-off</button></div></div></div>}
       {writeOffInvoice && <WriteOffModal invoice={{...writeOffInvoice,balance:String(invBalance(writeOffInvoice))}} close={()=>setWriteOffInvoice(null)}/>}
       {creating && (
