@@ -63,7 +63,7 @@ export function renderCommercialInvoice(doc: PDFKit.PDFDocument, invoice: Invoic
 
   const customer = invoice.customer;
   const bill = lines([customer.billingAddress, [customer.city, customer.stateName, customer.pincode].filter(Boolean).join(", ")]);
-  const installation = lines([customer.serviceAddress, [customer.installationCity, customer.installationState, customer.installationPincode].filter(Boolean).join(", ")]);
+  const installation = invoice.installationAddress ?? lines([customer.serviceAddress, [customer.installationCity, customer.installationState, customer.installationPincode].filter(Boolean).join(", ")]);
   const billingBody = lines([customer.name, bill || "Address not provided", customer.gstin ? `GSTIN: ${customer.gstin}` : null, customer.phone ? `Phone: ${customer.phone}` : null, customer.email]);
   const installBody = lines([customer.name, installation || "Address not provided"]);
 

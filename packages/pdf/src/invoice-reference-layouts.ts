@@ -37,7 +37,7 @@ export function renderReferenceInvoice(doc: PDFKit.PDFDocument, invoice: Invoice
   const contact = [tenant.phone, tenant.email].filter(Boolean).join(" | ");
   const c = invoice.customer;
   const bill = join([c.name, c.billingAddress, [c.city, c.stateName, c.pincode].filter(Boolean).join(", "), c.gstin ? `GSTIN: ${c.gstin}` : null, c.phone, c.email]);
-  const installation = join([c.name, c.serviceAddress, [c.installationCity, c.installationState, c.installationPincode].filter(Boolean).join(", ")]);
+  const installation = join([c.name, invoice.installationAddress ?? join([c.serviceAddress, [c.installationCity, c.installationState, c.installationPincode].filter(Boolean).join(", ")])]);
   const bank = join([tenant.bankName ? `Bank: ${tenant.bankName}` : null, tenant.bankAccountNo ? `A/c: ${tenant.bankAccountNo}` : null, tenant.bankBranch ? `Branch: ${tenant.bankBranch}` : null, tenant.bankIfsc ? `IFSC: ${tenant.bankIfsc}` : null, tenant.bankPayableAt ? `Payable at: ${tenant.bankPayableAt}` : null]);
   const terms = invoice.terms || tenant.invoiceTerms || "";
   const fields: Array<[string, string]> = [["Invoice No.", invoice.invoiceNumber], ["Dated", date(invoice.invoiceDate)], ["Customer P.O. No.", invoice.poNumber || "-"], ["Payment Due Date", date(invoice.dueDate)], ["Billing Period", period], ["Status", invoice.status]];

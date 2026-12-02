@@ -24,15 +24,36 @@ async function loadInvoice(tenantId: string, invoiceId: string) {
     include: { items: true, customer: true },
   });
   if (!invoice) throw notFound("Invoice");
+  const subscriber = invoice.subscriberId ? await prisma.subscriber.findFirst({
+    where: { id: invoice.subscriberId, tenantId, customerId: invoice.customerId },
+    select: {
+      installAddress: true,
+      plans: {
+        where: {
+          startDate: { lte: invoice.periodEnd ?? invoice.invoiceDate },
+          OR: [{ endDate: null }, { endDate: { gte: invoice.periodStart ?? invoice.invoiceDate } }],
+        },
+        select: { location: true },
+        orderBy: [{ startDate: "asc" }, { id: "asc" }],
+      },
+    },
+  }) : null;
+  const subscriptionAddress = subscriber?.installAddress?.trim();
+  const customerAddress = [
+    invoice.customer.serviceAddress,
+    [invoice.customer.installationCity, invoice.customer.installationState, invoice.customer.installationPincode].filter(Boolean).join(", "),
+  ];
+  const locations = subscriber?.plans.map(plan => plan.location?.trim()).filter(Boolean) ?? [];
+  const installationAddress = [...new Set([...locations, ...(subscriptionAddress ? [subscriptionAddress] : customerAddress)].filter(Boolean))].join("\n");
   const tenant = await loadInvoiceCompany(tenantId, invoice.chargeGst);
   const setting = await prisma.setting.findUnique({ where: { tenantId_group_key: { tenantId, group: "INVOICE", key: "template" } }, select: { value: true } });
-  return { invoice, tenant, template: setting?.value ?? "COMMERCIAL" };
+  return { invoice: { ...invoice, installationAddress }, tenant, template: setting?.value ?? "COMMERCIAL" };
 }
 
 type Loaded = Awaited<ReturnType<typeof loadInvoice>>;
-export type InvoiceWithRelations = Loaded["invoice"];
+export type InvoiceWithRelations = Omit<Loaded["invoice"], "installationAddress"> & { installationAddress?: string };
 
-export function renderInvoice(doc: PDFKit.PDFDocument, invoice: Loaded["invoice"], tenant: Loaded["tenant"], template = "COMMERCIAL"): void {
+export function renderInvoice(doc: PDFKit.PDFDocument, invoice: InvoiceWithRelations, tenant: Loaded["tenant"], template = "COMMERCIAL"): void {
   renderCommercialInvoice(doc, invoice, tenant, posName(invoice.placeOfSupply), template);
 }
 
