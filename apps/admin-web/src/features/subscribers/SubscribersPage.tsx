@@ -20,6 +20,7 @@ interface SubRow {
   nextBilling?: { invoiceDate: string; periodStart: string; periodEnd: string } | null;
   chargeGst: boolean;
   poNumber?: string | null;
+  installAddress?: string | null;
   status: "ACTIVE" | "SUSPENDED" | "TERMINATED"; activationDate: string;
   customer: { id: string; name: string; phone: string };
   plans: Mapping[];
@@ -30,11 +31,11 @@ interface CreateForm {
   billingCycleMonths: string;
   chargeGst: boolean;
   planSel: { key: string; planId: string; override: string; location: string }[];
-  activationDate: string; poNumber: string;
+  activationDate: string; poNumber: string; installAddress: string;
 }
 const EMPTY: CreateForm = {
   customerId: "", subscriberType: "PREPAID", billingCycleMonths: "1", chargeGst: true, planSel: [],
-  activationDate: subscriptionStartDefault(), poNumber: "",
+  activationDate: subscriptionStartDefault(), poNumber: "", installAddress: "",
 };
 
 const CYCLES: Array<[string, string]> = [
@@ -60,6 +61,7 @@ export function SubscribersPage() {
   const [form, setForm] = useState<CreateForm | null>(()=>newPage?{...EMPTY,activationDate:subscriptionStartDefault()}:null);
   const [manageFor, setManageFor] = useState<SubRow | null>(null);
   const [serviceFor, setServiceFor] = useState<SubRow | null>(null);
+  const [addressDraft, setAddressDraft] = useState("");
   const [poDraft, setPoDraft] = useState("");
   const [addPlan, setAddPlan] = useState({ planId: "", startDate: subscriptionStartDefault(), override: "", location: "" });
   const [impact,setImpact]=useState<{mapping:Mapping;body:object;data:{oldCycle:number;newCycle:number;message:string}}|null>(null);
@@ -68,7 +70,7 @@ export function SubscribersPage() {
   const [error, setError] = useState("");
   const editor=useQuery({queryKey:["subscriber-editor",editId],enabled:!!editId,queryFn:async()=>(await api.get(`/subscribers/${editId}`)).data as SubRow});
   useEffect(()=>{if(newPage){setForm({...EMPTY,activationDate:subscriptionStartDefault()});setManageFor(null);}else if(editId){setForm(null);}else{setForm(null);setManageFor(null);}setError("");},[newPage,editId]);
-  useEffect(()=>{if(editId&&editor.data){setManageFor({...editor.data,plans:editor.data.plans.filter(p=>!(p as Mapping & {endDate?:string}).endDate)});setPoDraft(editor.data.poNumber??"");}},[editId,editor.data]);
+  useEffect(()=>{if(editId&&editor.data){setManageFor({...editor.data,plans:editor.data.plans.filter(p=>!(p as Mapping & {endDate?:string}).endDate)});setPoDraft(editor.data.poNumber??"");setAddressDraft(editor.data.installAddress??"");}},[editId,editor.data]);
   const closeEditor=()=>{setForm(null);setManageFor(null);navigate("/subscribers");};
 
   const subs = useQuery({
@@ -91,11 +93,22 @@ export function SubscribersPage() {
         chargeGst: f.chargeGst,
         activationDate: f.activationDate,
         poNumber: f.poNumber,
+        installAddress: f.installAddress.trim(),
         plans: f.planSel.map((v) => ({ planId: v.planId, location: v.location, priceOverride: v.override ? Number(v.override) : undefined })),
       });
     },
     onSuccess: () => { closeEditor(); setError(""); qc.invalidateQueries({ queryKey: ["subscribers"] }); },
     onError: (err) => setError(errMessage(err)),
+  });
+
+  const saveAddress = useMutation({
+    mutationFn: async () => (await api.put<SubRow>(`/subscribers/${manageFor!.id}`, { installAddress: addressDraft.trim() })).data,
+    onSuccess: (data) => {
+      setManageFor(current => current?.id === data.id ? { ...current, installAddress: data.installAddress } : current);
+      setError("");
+      void qc.invalidateQueries({ queryKey: ["subscribers"] });
+    },
+    onError: err => setError(errMessage(err)),
   });
 
   const savePo = useMutation({
@@ -243,6 +256,10 @@ export function SubscribersPage() {
             <h3>New subscriber</h3>
             <label>Customer * (active customers only)</label>
             <EntitySelect kind="customers" activeOnly placeholder="Search active customers…" value={form.customerId} onChange={(id) => setForm({ ...form, customerId: id })} />
+            <label htmlFor="new-installation-address">Installation address</label>
+            <textarea id="new-installation-address" rows={3} maxLength={500} value={form.installAddress}
+              placeholder="Use customer installation address when blank"
+              onChange={e => setForm({ ...form, installAddress: e.target.value })} />
             <label>PO number</label><input maxLength={100} value={form.poNumber} onChange={(e) => setForm({ ...form, poNumber: e.target.value })} />
             <label>GST billing</label>
             <select value={String(form.chargeGst)} onChange={(e) => setForm({ ...form, chargeGst: e.target.value === "true" })}>
@@ -326,6 +343,15 @@ export function SubscribersPage() {
             <label>PO number</label>
             <div style={{ display: "flex", gap: 8, marginBottom: 6 }}><input aria-label="Subscriber PO number" maxLength={100} value={poDraft} onChange={(e) => setPoDraft(e.target.value)} /><button style={{ whiteSpace: "nowrap" }} disabled={savePo.isPending || poDraft.trim() === (manageFor.poNumber ?? "")} onClick={() => savePo.mutate()}>{savePo.isPending ? "Saving…" : "Save PO"}</button></div>
             <p style={{ fontSize: 12, color: "var(--muted)" }}>Used on new invoices for this subscriber. Issued invoices retain their saved PO.</p>
+            <label htmlFor="edit-installation-address">Installation address</label>
+            <textarea id="edit-installation-address" rows={3} maxLength={500} value={addressDraft}
+              placeholder="Use customer installation address when blank" disabled={!hasPerm("subscriber:update") || saveAddress.isPending}
+              onChange={e => { setAddressDraft(e.target.value); saveAddress.reset(); }} />
+            {hasPerm("subscriber:update") && <div className="actions">
+              {saveAddress.isSuccess && <span role="status">Installation address saved</span>}
+              <button disabled={saveAddress.isPending || addressDraft.trim() === (manageFor.installAddress ?? "").trim()}
+                onClick={() => saveAddress.mutate()}>{saveAddress.isPending ? "Saving…" : "Save installation address"}</button>
+            </div>}
             <label>GST billing (future invoices only)</label>
             <select value={String(manageFor.chargeGst)} disabled={!hasPerm("subscriber:update")}
               onChange={async (e) => {
