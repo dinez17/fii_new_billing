@@ -1,3 +1,4 @@
+import { resolveInvoiceInstallationAddress } from "@fii/pdf/dist/invoice.js";
 import { Prisma, numberedDocumentIds, inDocumentOrder, allocateNumber, applyStock, prisma, termsFor } from "@fii/database";
 import { badRequest, computeGst, notFound } from "@fii/common";
 import { TOPICS, makeEnvelope, writeOutbox } from "@fii/kafka";
@@ -152,6 +153,7 @@ export async function createInvoice(tenantId: string, actorId: string, input: Cr
       dueDate: input.dueDate.toISOString(),
     }, { actorUserId: actorId }));
 
+    await saveInstallationAddress(tx, tenantId, invoice.id, input.installationAddress);
     return invoice;
   };
   return transaction ? create(transaction) : prisma.$transaction(create);
@@ -196,20 +198,30 @@ export async function listInvoices(tenantId: string, q: ListQuery) {
   };
 }
 
+async function saveInstallationAddress(tx: Prisma.TransactionClient, tenantId: string, id: string, value?: string) {
+  if (value === undefined) return;
+  const key = { tenantId, group: "INVOICE_INSTALLATION_ADDRESS", key: id };
+  if (!value) {
+    await tx.setting.deleteMany({ where: key });
+    return;
+  }
+  await tx.setting.upsert({ where: { tenantId_group_key: key }, create: { ...key, value }, update: { value } });
+}
+
 export async function getInvoice(tenantId: string, id: string) {
   const invoice = await prisma.invoice.findFirst({
     where: { id, tenantId },
     include: {
       items: true,
       customer: true,
-      subscriber: { select: { id: true, code: true, poNumber: true } },
+      subscriber: { select: { id: true, code: true, poNumber: true, chargeGst: true } },
       creditNotes: { where: { status: { not: "CANCELLED" } } },
       debitNotes: { where: { status: { not: "CANCELLED" } } },
       payments: { include: { payment: true } },
     },
   });
   if (!invoice) throw notFound("Invoice");
-  return invoice;
+  return { ...invoice, installationAddress: await resolveInvoiceInstallationAddress(tenantId, invoice) };
 }
 
 /** Full edits retain the document number and reverse/repost stock and receivables. */
@@ -237,6 +249,7 @@ export async function updateInvoice(tenantId: string, actorId: string, id: strin
     await validateServicePeriod(tx, tenantId, subscriberId, periodStart, periodEnd, id);
     const subscriber = subscriberId ? await tx.subscriber.findFirst({ where: { id: subscriberId, customerId, tenantId } }) : null;
     if (subscriberId && !subscriber) throw notFound("Subscriber");
+    await saveInstallationAddress(tx, tenantId, id, input.installationAddress);
     if (!input.items && customerId === invoice.customerId && invoiceDate.getTime() === invoice.invoiceDate.getTime()) {
       return tx.invoice.update({ where: { id }, data: { subscriberId, periodStart, periodEnd, dueDate, poNumber: input.poNumber === undefined ? undefined : input.poNumber || null, notes: input.notes, terms: input.terms }, include: { items: true } });
     }

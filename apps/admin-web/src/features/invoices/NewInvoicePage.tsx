@@ -7,7 +7,9 @@ import { EntitySelect, type ProductOption } from "../../components/EntitySelect"
 import { ProductSelect } from "../../components/ProductSelect";
 import { useAuth } from "../../stores/auth";
 
-interface CustomerLite { id: string; name: string; phone: string; stateCode?: string; gstTreatment?: string }
+interface AddressFields { serviceAddress?: string | null; installationCity?: string | null; installationState?: string | null; installationPincode?: string | null }
+interface SubscriberOption { id: string; code: string; poNumber?: string | null; chargeGst?: boolean; installAddress?: string | null; plans?: { location?: string | null; startDate: string; endDate?: string | null }[] }
+interface CustomerLite extends AddressFields { id: string; name: string; phone: string; stateCode?: string; gstTreatment?: string }
 interface Item { productId: string; description: string; hsnSac: string; quantity: string; unitPrice: string; discount: string; gstRate: string }
 
 const EMPTY_ITEM: Item = { productId: "", description: "", hsnSac: "", quantity: "1", unitPrice: "", discount: "0", gstRate: "18" };
@@ -31,7 +33,7 @@ interface EditableInvoice {
   chargeGst: boolean; periodStart?: string | null; periodEnd?: string | null;
   id: string; invoiceNumber: string; status: string; amountPaid: string; customerId: string; subscriberId?: string | null;
   invoiceDate: string; dueDate: string; notes?: string | null; terms?: string | null; poNumber?: string | null;
-  customer: CustomerLite; subscriber?: { id: string; code: string; poNumber?: string | null; chargeGst?: boolean } | null;
+  customer: CustomerLite; subscriber?: SubscriberOption | null; installationAddress?: string;
   items: Array<Omit<Item, "productId" | "hsnSac"> & { productId?: string | null; hsnSac?: string | null }>;
 }
 export function NewInvoicePage() {
@@ -49,6 +51,7 @@ function InvoiceEditor({ invoice, defaultChargeGst }: { invoice?: EditableInvoic
   const canReadSubscribers = useAuth((state) => state.hasPerm("subscriber:read"));
   const [subscriberCode, setSubscriberCode] = useState(invoice?.subscriber?.code ?? "");
   const [poNumber, setPoNumber] = useState<string | null>(invoice ? invoice.poNumber ?? "" : null);
+  const [address, setAddress] = useState<string>();
   const [error, setError] = useState("");
   const [form, setForm] = useState({
     customerId: invoice?.customerId ?? "",
@@ -63,9 +66,23 @@ function InvoiceEditor({ invoice, defaultChargeGst }: { invoice?: EditableInvoic
   const subscriberOptions = useQuery({
     queryKey: ["invoice-subscribers", form.customerId, subscriberCode],
     enabled: canReadSubscribers && !!form.customerId,
-    queryFn: async () => (await api.get("/subscribers", { params: { customerId: form.customerId, search: subscriberCode || undefined, limit: 50 } })).data as { items: { id: string; code: string; poNumber: string | null; chargeGst: boolean }[] },
+    queryFn: async () => (await api.get("/subscribers", { params: { customerId: form.customerId, search: subscriberCode || undefined, limit: 50 } })).data as { items: SubscriberOption[] },
   });
   const selectedSubscriber = subscriberOptions.data?.items.find((subscriber) => subscriber.code === subscriberCode) ?? (invoice?.customerId === form.customerId && invoice.subscriber?.code === subscriberCode ? invoice.subscriber : undefined);
+  const subscriberDetails = useQuery({
+    queryKey: ["invoice-subscriber-address", selectedSubscriber?.id],
+    enabled: canReadSubscribers && !!selectedSubscriber,
+    queryFn: async ({ signal }) => (await api.get<SubscriberOption>(`/subscribers/${selectedSubscriber!.id}`, { signal })).data,
+  });
+  const addressSource = subscriberDetails.data ?? selectedSubscriber;
+  const locations = addressSource?.plans?.filter(plan =>
+    plan.startDate.slice(0, 10) <= (form.periodEnd || form.invoiceDate) &&
+    (!plan.endDate || plan.endDate.slice(0, 10) >= (form.periodStart || form.invoiceDate))
+  ).map(plan => plan.location?.trim()) ?? [];
+  const customerAddress = [selectedCustomer?.serviceAddress, [selectedCustomer?.installationCity, selectedCustomer?.installationState, selectedCustomer?.installationPincode].filter(Boolean).join(", ")].filter(Boolean).join("\n");
+  const subscriptionAddress = [...new Set([...locations, addressSource?.installAddress?.trim() || customerAddress].filter(Boolean))].join("\n");
+  const originalConnection = invoice?.customerId === form.customerId && (invoice?.subscriber?.code ?? "") === subscriberCode;
+  const defaultAddress = originalConnection ? invoice?.installationAddress ?? subscriptionAddress : subscriptionAddress;
   const noGst = invoice ? !invoice.chargeGst : selectedSubscriber ? selectedSubscriber.chargeGst === false : !chargeGst;
   const effectiveItems = noGst ? form.items.map((item) => ({ ...item, gstRate: "0" })) : form.items;
   const [productDetails, setProductDetails] = useState<Record<string, ProductOption>>({});
@@ -81,6 +98,7 @@ function InvoiceEditor({ invoice, defaultChargeGst }: { invoice?: EditableInvoic
         dueDate: form.dueDate,
         periodStart: form.periodStart || null, periodEnd: form.periodEnd || null,
         notes: form.notes,
+        installationAddress: address ?? (invoice && !originalConnection ? "" : undefined),
         terms: invoice ? form.terms : form.terms || undefined,
         items: effectiveItems.map((it) => ({
           productId: it.productId || undefined,
@@ -137,7 +155,7 @@ function InvoiceEditor({ invoice, defaultChargeGst }: { invoice?: EditableInvoic
         <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr", gap: 12 }}>
           <div>
             <label>Customer *</label>
-            <EntitySelect<CustomerLite> kind="customers" value={form.customerId} onChange={(id, customer) => { setForm({ ...form, customerId: id }); setSelectedCustomer(customer); setSubscriberCode(""); }} />
+            <EntitySelect<CustomerLite> kind="customers" value={form.customerId} onChange={(id, customer) => { setForm({ ...form, customerId: id }); setSelectedCustomer(customer); setSubscriberCode(""); setAddress(undefined); }} />
             {selectedCustomer && (
               <small>{selectedCustomer.gstTreatment ?? "B2C"} · state {selectedCustomer.stateCode ?? "same as company"}</small>
             )}
@@ -147,8 +165,8 @@ function InvoiceEditor({ invoice, defaultChargeGst }: { invoice?: EditableInvoic
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 6 }}>
           {canReadSubscribers && <div>
-              <label>Subscriber (optional, for PO number)</label>
-              <input aria-label="Subscriber code for invoice" list="invoice-subscriber-codes" value={subscriberCode} placeholder="Search subscriber code / PO…" onChange={(e) => setSubscriberCode(e.target.value)} />
+              <label>Subscriber (optional)</label>
+              <input aria-label="Subscriber code for invoice" list="invoice-subscriber-codes" value={subscriberCode} placeholder="Search subscriber code / PO…" onChange={(e) => { setSubscriberCode(e.target.value); setAddress(undefined); }} />
               <datalist id="invoice-subscriber-codes">{subscriberOptions.data?.items.map((subscriber) => <option key={subscriber.id} value={subscriber.code}>{subscriber.poNumber ?? "No PO number"}</option>)}</datalist>
               {selectedSubscriber && <small>PO: {selectedSubscriber.poNumber ?? "Not set"}</small>}
               {noGst && <small>Without GST — all invoice lines use zero tax.</small>}
@@ -159,6 +177,12 @@ function InvoiceEditor({ invoice, defaultChargeGst }: { invoice?: EditableInvoic
         </div>
       </div>
 
+      <div className="card">
+        <label htmlFor="invoice-installation-address">Installation address</label>
+        <textarea id="invoice-installation-address" rows={3} maxLength={1500} value={address ?? defaultAddress}
+          onChange={e => setAddress(e.target.value)} />
+        <small>Edits apply to this invoice. Clear the field and save to use the subscription or customer address.</small>
+      </div>
       <div className="card">
         <p>Service period (optional). Link the subscriber and enter both dates for an initial manual bill; automatic billing checks these dates for overlap.</p>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>

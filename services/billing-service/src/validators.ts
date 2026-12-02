@@ -24,6 +24,7 @@ export const invoiceCreateBody = z.object({
   items: z.array(lineItem).min(1).max(50),
   notes: z.string().max(1000).optional(),
   terms: z.string().max(2000).optional(),
+  installationAddress: z.string().trim().max(1500).optional(),
 }).refine((b) => b.dueDate >= b.invoiceDate, { message: "dueDate must be on/after invoiceDate" });
 
 export const invoiceUpdateBody = z.object({
@@ -38,6 +39,7 @@ export const invoiceUpdateBody = z.object({
   items: z.array(lineItem).min(1).max(50).optional(),
   notes: z.string().max(1000).optional(),
   terms: z.string().max(2000).optional(),
+  installationAddress: z.string().trim().max(1500).optional(),
 });
 
 export const cancelBody = z.object({ reason: z.string().min(3).max(300) });

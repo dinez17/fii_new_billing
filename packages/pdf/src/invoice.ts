@@ -18,12 +18,14 @@ const STATES: Record<string, string> = {
 };
 export const posName = (code: string) => (STATES[code] ? `${code}-${STATES[code]}` : code);
 
-async function loadInvoice(tenantId: string, invoiceId: string) {
-  const invoice = await prisma.invoice.findFirst({
-    where: { id: invoiceId, tenantId },
-    include: { items: true, customer: true },
-  });
-  if (!invoice) throw notFound("Invoice");
+/** Resolve an invoice-specific override, then the subscription and customer defaults. */
+export async function resolveInvoiceInstallationAddress(tenantId: string, invoice: {
+  id: string; subscriberId: string | null; customerId: string; invoiceDate: Date;
+  periodStart: Date | null; periodEnd: Date | null;
+  customer: { serviceAddress: string | null; installationCity: string | null; installationState: string | null; installationPincode: string | null };
+}): Promise<string> {
+  const saved = await prisma.setting.findUnique({ where: { tenantId_group_key: { tenantId, group: "INVOICE_INSTALLATION_ADDRESS", key: invoice.id } }, select: { value: true } });
+  if (saved) return saved.value;
   const subscriber = invoice.subscriberId ? await prisma.subscriber.findFirst({
     where: { id: invoice.subscriberId, tenantId, customerId: invoice.customerId },
     select: {
@@ -44,7 +46,16 @@ async function loadInvoice(tenantId: string, invoiceId: string) {
     [invoice.customer.installationCity, invoice.customer.installationState, invoice.customer.installationPincode].filter(Boolean).join(", "),
   ];
   const locations = subscriber?.plans.map(plan => plan.location?.trim()).filter(Boolean) ?? [];
-  const installationAddress = [...new Set([...locations, ...(subscriptionAddress ? [subscriptionAddress] : customerAddress)].filter(Boolean))].join("\n");
+  return [...new Set([...locations, ...(subscriptionAddress ? [subscriptionAddress] : customerAddress)].filter(Boolean))].join("\n");
+}
+
+async function loadInvoice(tenantId: string, invoiceId: string) {
+  const invoice = await prisma.invoice.findFirst({
+    where: { id: invoiceId, tenantId },
+    include: { items: true, customer: true },
+  });
+  if (!invoice) throw notFound("Invoice");
+  const installationAddress = await resolveInvoiceInstallationAddress(tenantId, invoice);
   const tenant = await loadInvoiceCompany(tenantId, invoice.chargeGst);
   const setting = await prisma.setting.findUnique({ where: { tenantId_group_key: { tenantId, group: "INVOICE", key: "template" } }, select: { value: true } });
   return { invoice: { ...invoice, installationAddress }, tenant, template: setting?.value ?? "COMMERCIAL" };
