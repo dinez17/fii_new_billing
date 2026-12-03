@@ -63,12 +63,19 @@ export async function computeDayBookPeriod(tenantId: string, q: { fyCode?: strin
     return {from,to,fyCode:fy?.code,opening,cashIn,cashOut,closing:round(opening+cashIn-cashOut),entries,total,page,limit,...state};
   },{isolationLevel:"RepeatableRead"});
 }
-export async function saveDayBookClosing(tenantId: string, actorId: string, date: Date, note: string, now = new Date()) {
+export async function saveDayBookClosing(tenantId: string, actorId: string | null, date: Date, note: string, now = new Date()) {
   if(dayStart(date)>indiaToday(now)) throw badRequest("Cannot close a future day");
   if(note.trim().length<5||note.length>500) throw badRequest("Enter a closing note of 5–500 characters");
   return prisma.$transaction(async tx=>{
     await tx.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${tenantId} FOR UPDATE`;
+    if (actorId === null) {
+      const tenant = await tx.tenant.findFirst({ where: { id: tenantId, isActive: true }, select: { id: true } });
+      if (!tenant) return null;
+      const existing = await tx.dayBookClosing.findUnique({ where: { tenantId_closingDate: { tenantId, closingDate: dayStart(date) } } });
+      if (existing) return existing;
+    }
     const fy=await tx.financialYear.findFirst({where:{tenantId,startDate:{lte:dayStart(date)},endDate:{gte:dayStart(date)}}});
+    if (!fy && actorId === null) return null;
     if(!fy) throw badRequest("Financial year not found for this date");
     const day=await dayWithinTx(tx,tenantId,date);
     const key={tenantId,group,key:day.date.toISOString().slice(0,10)};
