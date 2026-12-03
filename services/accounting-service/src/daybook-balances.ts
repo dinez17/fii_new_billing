@@ -5,9 +5,17 @@ type Db = Prisma.TransactionClient;
 const group = "DAYBOOK_RECONCILIATION";
 const round = (v: number) => Math.round(v * 100) / 100;
 export function indiaToday(now = new Date()) { return new Date(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(now)); }
+async function dayBookBaseline(db: Db, tenantId: string) {
+  const row = await db.setting.findUnique({ where: { tenantId_group_key: { tenantId, group, key: "openingBaseline" } } });
+  if (!row) return null;
+  const value = JSON.parse(row.value) as { date: string; opening: string };
+  return { date: new Date(value.date), opening: Number(value.opening) };
+}
 async function openingBalance(db: Db, tenantId: string, date: Date) {
-  const rows = await db.dayBookEntry.groupBy({ by: ["type"], where: { tenantId, entryDate: { lt: dayStart(date) } }, _sum: { amount: true } });
-  return round(rows.reduce((sum,row) => sum + (row.type === "CASH_IN" ? 1 : -1) * n(row._sum.amount),0));
+  const baseline = await dayBookBaseline(db, tenantId);
+  const useBaseline = baseline && date >= baseline.date;
+  const rows = await db.dayBookEntry.groupBy({ by: ["type"], where: { tenantId, entryDate: { lt: dayStart(date), ...(useBaseline ? { gte: baseline.date } : {}) } }, _sum: { amount: true } });
+  return round(rows.reduce((sum,row) => sum + (row.type === "CASH_IN" ? 1 : -1) * n(row._sum.amount), useBaseline ? baseline.opening : 0));
 }
 async function fingerprint(db: Db, tenantId: string, date: Date) {
   const result = await db.$queryRaw<{ hash: string }[]>`SELECT md5(COALESCE(string_agg(md5(to_jsonb(e)::text), '' ORDER BY e.id), '')) AS hash FROM "DayBookEntry" e WHERE e."tenantId" = ${tenantId} AND e."entryDate" <= ${dayEnd(date)}`;
@@ -40,7 +48,9 @@ export async function computeDayBookPeriod(tenantId: string, q: { fyCode?: strin
     const fy=await db.financialYear.findFirst({where:{tenantId,...(q.fyCode ? {code:q.fyCode}:{isActive:true})}});
     if(q.fyCode&&!fy) throw badRequest("Financial year not found");
     if(!q.from&&!fy) throw badRequest("Set an active financial year or choose a from date");
-    const from=dayStart(q.from??fy!.startDate),to=dayEnd(q.to??indiaToday());
+    const requestedFrom=dayStart(q.from??fy!.startDate),to=dayEnd(q.to??indiaToday());
+    const baseline=await dayBookBaseline(db,tenantId);
+    const from=baseline && requestedFrom<baseline.date && to>=baseline.date ? baseline.date : requestedFrom;
     if(to<from) throw badRequest("To date must be on/after from date");
     const page=q.page??1,limit=q.limit??20;
     const where={tenantId,...(fy?{fyCode:fy.code}:{}),entryDate:{gte:from,lte:to}};
